@@ -1,7 +1,5 @@
 <?php
 
-//namespace scottboms\mastodon-feed;
-
 /**
  * Mastodon Feed plugin for Kirby
  *
@@ -18,7 +16,6 @@ load([
 
 use Scottboms\Mastodon\Feed;
 use Kirby\Cms\App as Kirby;
-use Kirby\Toolkit\Collection;
 
 $version = Kirby::version() ?? '0.0.0';
 if (
@@ -32,22 +29,20 @@ Kirby::plugin('scottboms/mastodon-feed',
 	info: [
 		'homepage' => 'https://github.com/scottboms/kirby-mastodon-feed',
 		'license'  => 'MIT',
-		'version'  => '6.0.1',
+		'version'  => '6.1.0',
 		'authors'  => [[ 'name' => 'Scott Boms' ]]
 	],
 
 	extends: [
 		'options' => [
-			'username'			 => null,
-			'server'				 => null,
-			'cache'					 => true,
-			'cachettl'       => 900,
-			'limit'					 => 20,
-			'dateformat'     => 'M d, Y',
-			'excludereplies' => true,
-			'onlymedia' 		 => false,
+			'account' => null,
+			'cache' => true,
+			'cacheTtl' => null, // Resolve legacy cachettl before defaulting to 15 minutes.
+			'timeout' => 5,
+			'limit' => 20,
 			'panel' => [
-				'limit' => 12
+				'enabled' => true,
+				'limit' => 12,
 			],
 		],
 		'api' => [
@@ -60,76 +55,47 @@ Kirby::plugin('scottboms/mastodon-feed',
 		],
 		'areas' => [
 			'mastodon-feed' => function ($kirby) {
+				if (!$kirby->option('scottboms.mastodon-feed.panel.enabled', true)) {
+					return ['menu' => false, 'views' => []];
+				}
+
 				return [
 					'label' => 'Mastodon Feed',
-					'icon'  => 'mastodon',
-					'breadcrumbLabel' => function() {
-						return 'Mastodon Feed';
-					},
-					'menu'  => true,
-					'link'  => 'mastodon-feed',
-					'views' => [
-						[
-							'pattern' => 'mastodon-feed',
-							'action'  => function () {
-								$user = kirby()->user();
+					'icon' => 'mastodon',
+					'menu' => true,
+					'link' => 'mastodon-feed',
+					'views' => [[
+						'pattern' => 'mastodon-feed',
+						'action' => function () {
+							$props = [
+								'account' => null,
+								'items' => [],
+								'cacheEnabled' => kirby()->cache('scottboms.mastodon-feed')->enabled(),
+								'status' => ['updated' => null],
+								'error' => null,
+							];
 
-								try {
-									$items = Feed::formattedFeed();
-
-									// error_log('[Mastodon] Collection count: ' . $items->count());
-									// error_log('[Mastodon] First item: ' . print_r($items->first(), true));
-
-									$feed = Feed::build();
-									$account = $feed->getAccountInfo();
-
-									$panelLimit = max(
-										1,
-										(int) option('scottboms.mastodon-feed.panel.limit', 12)
-									);
-
-									// Convert the collection to a plain array of associative arrays
-									$panelItems = [];
-
-									foreach ($items->limit($panelLimit) as $item) {
-										$panelItems[] = $item->toArray();
-									}
-
-									//error_log('[Mastodon] Panel item count: ' . count($panelItems));
-
-									return [
-										'component' => 'k-mastodon-feed-view',
-										'title' => 'Mastodon Feed',
-										'props' => [
-											'status'  => 'Mastodon feed loaded',
-											'account' => $account,
-											'items'   => $panelItems,
-										]
-									];
-
-								} catch (Exception $e) {
-									return [
-										'component' => 'k-mastodon-feed-view',
-										'title' => 'Mastodon Feed',
-										'props' => [
-											'status'  => 'Mastodon feed loaded',
-											'account' => $account,
-											'items'   => $panelItems,
-										]
-									];
+							try {
+								$feed = Feed::build();
+								$limit = max(1, (int)option('scottboms.mastodon-feed.panel.limit', 12));
+								foreach ($feed->items()->limit($limit) as $item) {
+									$props['items'][] = $item->toArray();
 								}
-
-								// return data from feed class
-								return [
-									'component' => 'k-mastodon-feed-view',
-									'title' => 'Mastodon Feed',
-									'props' => [
-										'status' => 'Panel area loaded',
-									]
-								];
+								$props['account'] = $feed->getAccountInfo();
+							} catch (Exception $e) {
+								$props['error'] = $e->getMessage();
 							}
-						]
-					]
+							if (isset($feed)) {
+								$props['status'] = $feed->status();
+							}
+
+							return [
+								'component' => 'k-mastodon-feed-view',
+								'title' => 'Mastodon Feed',
+								'props' => $props,
+							];
+						}
+					]]
 				];
 			}
 		],

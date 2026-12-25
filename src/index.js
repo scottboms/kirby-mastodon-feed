@@ -12,6 +12,7 @@ panel.plugin("scottboms/mastodon-feed", {
 		mastodoncache: {
 			template: `
 				<k-button
+					v-if="$panel.user.role === 'admin'"
 					icon="mastodon"
 					variant="filled"
 					theme="purple-icon"

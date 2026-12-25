@@ -1,57 +1,34 @@
 <?php
 
+use Kirby\Exception\PermissionException;
 use Scottboms\Mastodon\Feed;
 
+$cacheRoute = static function (string $action, callable $run, string $message): array {
+	return [
+		'pattern' => 'mastodon-feed/' . $action,
+		'method' => 'POST',
+		'auth' => true,
+		'action' => function () use ($run, $message) {
+			if (!kirby()->user()?->isAdmin()) {
+				throw new PermissionException('Not allowed');
+			}
+
+			try {
+				if (!kirby()->cache('scottboms.mastodon-feed')->enabled()) {
+					return ['status' => 'noop', 'message' => 'Mastodon caching is disabled'];
+				}
+				if (!$run()) {
+					throw new Exception('Unable to update the Mastodon cache.');
+				}
+				return ['status' => 'ok', 'message' => $message];
+			} catch (Exception $e) {
+				return ['status' => 'error', 'message' => $e->getMessage()];
+			}
+		},
+	];
+};
+
 return [
-	[
-		'pattern' => 'mastodon-feed/clear-cache',
-		'method'  => 'POST',
-		'auth'    => true, // require a panel-authenticated user
-		'action'  => function () {
-			// restrict to admins
-			$user = kirby()->user();
-			if (!$user || !$user->isAdmin()) {
-				throw new PermissionException('Not allowed');
-			}
-
-			try {
-				$ok = Feed::clearCache();
-				return [
-					'status'  => $ok ? 'ok' : 'noop',
-					'message' => $ok ? 'Mastodon cache cleared' : 'Nothing to clear'
-				];
-			} catch (Throwable $e) {
-				// return error to the panel
-				return [
-					'status'  => 'error',
-					'message' => 'Cache clear failed: ' . $e->getMessage()
-				];
-			}
-		}
-	],
-  [
-		'pattern' => 'mastodon-feed/refresh',
-		'method'  => 'POST',
-		'auth'    => true,
-		'action'  => function () {
-			$user = kirby()->user();
-			if (!$user || !$user->isAdmin()) {
-				throw new PermissionException('Not allowed');
-			}
-
-			try {
-				$ok = Feed::refreshFeedCache();
-				return [
-					'status'  => $ok ? 'ok' : 'noop',
-					'message' => $ok ? 'Feed cache refreshed' : 'Nothing to clear'
-				];
-			} catch (Throwable $e) {
-				// return error to the panel
-				return [
-					'status'  => 'error',
-					'message' => 'Feed cache refresh failed: ' . $e->getMessage()
-				];
-			}
-		}
-  ],
+	$cacheRoute('clear-cache', Feed::clearCache(...), 'Mastodon cache cleared'),
+	$cacheRoute('refresh', Feed::refreshFeedCache(...), 'Mastodon feed refreshed'),
 ];

@@ -1,10 +1,24 @@
 <?php
 	use Scottboms\Mastodon\Feed;
-	$items = Feed::formattedFeed();
+
+	$overrides = array_intersect_key(get_defined_vars(), array_flip([
+		'account', 'username', 'server', 'limit', 'tagged', 'pinned',
+		'excludeBoosts', 'excludeReplies', 'onlyMedia', 'dateFormat',
+		'excludeboosts', 'excludereplies', 'onlymedia', 'dateformat',
+		'timeout', 'cacheTtl', 'cache',
+	]));
+
+	try {
+		$items = Feed::formattedFeed($overrides);
+	} catch (Exception $e) {
+		$items = null;
+	}
 ?>
 
 <div class="mastodon-feed">
-<?php if ($items->isEmpty()): ?>
+<?php if ($items === null): ?>
+	<div class="mastodon__notice"><p>Feed temporarily unavailable.</p></div>
+<?php elseif ($items->isEmpty()): ?>
 	<div class="mastodon__notice">
   	<p>No posts found.</p>
 	</div>
@@ -12,39 +26,38 @@
 	<!-- output data returned from mastodon api -->
 	<?php foreach ($items as $item): ?>
 	<article class="toot <?= $item->isBoost() ? 'boosted-post' : 'author' ?>">
-		<?php if ($item->isBoost() && $item->reblogAuthor()): ?>
-			<div class="toot__attribution"><a href="<?= $item->reblogAuthor()->url() ?>" rel="nofollow noopener"><?= esc($item->attribution()) ?></a></div>
+		<?php if ($item->isBoost()): ?>
+			<div class="toot__attribution">Boosted by @<?= esc($item->boostedBy()) ?></div>
 		<?php endif ?>
 		<header>
 			<?php if ($item->avatar()): ?>
 			<figure class="toot__avatar">
-				<img width="32" height="32" src="<?= esc($item->avatar()) ?>" alt="<?= $item->author() ?>">
+				<img width="32" height="32" src="<?= esc($item->avatar()) ?>" alt="">
 			</figure>
 			<?php endif ?>
 
 			<div class="toot__meta">
-				<?php if (!empty($item->author())): ?>
-					<span class="toot__author"><?= $item->author() ?>
-						<span class="toot__username">@<?= $item->username() ?></span>
-					</span>
-				<?php else: ?>
-					<span class="toot__author">@<?= $item->username() ?></span>
+				<span class="toot__author">
+					<?= esc($item->author()) ?>
+					<span class="toot__username">@<?= esc($item->username()) ?></span>
+				</span>
+				<?php if ($item->permalink()): ?>
+					<a class="toot__permalink" href="<?= esc($item->permalink()) ?>" rel="nofollow noopener">
 				<?php endif ?>
-				<?php if ($item->date()): ?>
-					<time class="toot__date"><?= $item->date() ?></time>
+				<?php if ($item->date() !== ''): ?>
+					<time class="toot__date" datetime="<?= esc($item->createdAt()) ?>"><?= esc($item->date()) ?></time>
+				<?php elseif ($item->permalink()): ?>
+					View post
+				<?php endif ?>
+				<?php if ($item->permalink()): ?>
+					</a>
 				<?php endif ?>
 			</div>
 		</header>
 
-		<?php if ($item->originalContent()): ?>
-		<div class="toot__content">
-			<?= $item->originalContent() /* contains mastodon html */ ?>
-		</div>
-		<?php endif ?>
-
-		<?php if (!empty($item->rebloggedContent())): ?>
-		<div class="toot__reblog__content">
-			<?= $item->rebloggedContent() ?>
+		<?php if ($item->content() !== ''): ?>
+		<div class="toot__content<?= $item->isBoost() ? ' toot__reblog__content' : '' ?>">
+			<?= $item->content() /* Sanitized by Feed::formatFeed() */ ?>
 		</div>
 		<?php endif ?>
 

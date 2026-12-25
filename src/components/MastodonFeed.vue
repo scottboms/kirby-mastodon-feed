@@ -6,6 +6,7 @@
 				<template #buttons>
 					<k-button-group>
 						<k-button
+							v-if="account?.url"
 							icon="open"
 							variant="filled"
 							size="sm"
@@ -14,6 +15,8 @@
 						/>
 
 						<k-button
+							v-if="isAdmin"
+							:disabled="loading"
 							icon="refresh"
 							variant="filled"
 							theme="blue-icon"
@@ -25,6 +28,8 @@
 						/>
 
 						<k-button
+							v-if="isAdmin && cacheEnabled"
+							:disabled="loading || cleared"
 							icon="mastodon"
 							variant="filled"
 							theme="purple-icon"
@@ -38,28 +43,32 @@
 				</template>
 			</k-header>
 
-			<k-section>
+			<k-section v-if="account">
 				<k-box theme="white" class="k-mastodon-profile">
 					<k-image :src="account.avatar_static" alt="Avatar" class="k-mastodon-avatar" />
 					<div class="k-mastodon-note" v-html="account.note" />
 				</k-box>
 			</k-section>
 
-			<k-section class="k-mastodon-stats">
-				<k-stats :reports="[{ label: account.username, value: account.display_name, link: account.uri, icon: 'account', info: account.server }, { label: 'Followers', value: account.followers_count, icon: 'followers' }, { label: 'Following', value: account.following_count, icon: 'following' }, { label: 'Toots', value: account.statuses_count, icon: 'megaphone', info: account.last_status_at }]" size="huge" class="k-mastodon-info-reports" />
+			<k-section class="k-mastodon-stats" v-if="account">
+				<k-stats :reports="[{ label: account.username, value: account.display_name, link: account.url, icon: 'account', info: account.server }, { label: 'Followers', value: account.followers_count, icon: 'followers' }, { label: 'Following', value: account.following_count, icon: 'following' }, { label: 'Toots', value: account.statuses_count, icon: 'megaphone', info: account.last_status_at }]" size="huge" class="k-mastodon-info-reports" />
 			</k-section>
 
 			<k-section label="Latest Toots">
-				<k-text v-if="error" theme="negative" icon="alert">{{ error }}</k-text>
+				<k-box v-if="error" theme="negative" icon="alert">{{ error }}</k-box>
+				<k-box v-if="status.stale || status.profileStale" theme="notice" icon="alert">
+					Showing saved {{ status.stale && status.profileStale ? "posts and profile" : status.stale ? "posts" : "profile" }} because Mastodon could not be reached.
+				</k-box>
+				<k-text v-if="!error && !items.length">No posts found.</k-text>
 
 				<div v-if="items.length" class="k-collection k-mastodon-toots">
 					<div class="k-items k-cards k-cards-items" data-layout="cards" data-size="huge">
-						<div v-for="(item, index) in items" :key="index" class="k-item k-cards-item k-mastodon-toot">
+						<div v-for="item in items" :key="item.id" class="k-item k-cards-item k-mastodon-toot">
 
-							<template v-if="firstMedia(originalStatus(item))">
+							<template v-if="firstMedia(item)">
 								<k-image-frame
-									:src="firstMedia(originalStatus(item)).src"
-									:alt="firstMedia(originalStatus(item)).alt"
+									:src="firstMedia(item).src"
+									:alt="firstMedia(item).alt"
 									class="k-mastodon-media"
 									back="pattern"
 									ratio="4/3"
@@ -67,28 +76,20 @@
 									style="width: 100%" />
 							</template>
 
-							<div class="k-mastodon-boosted">
-								<k-box v-if="isBoost(item)" class="k-mastodon-boost-header" data-theme="blue" icon="boost">
-									<a
-										:href="item.reblogAuthor?.url"
-										target="_blank"
-										rel="noopener noreferrer"
-									>
-										@{{ item.reblogAuthor?.name }}
-									</a>
-								</k-box>
+							<k-box v-if="item.isBoost" class="k-mastodon-boost-header" data-theme="blue" icon="boost">
+								<a v-if="item.reblogAuthor?.url" :href="item.reblogAuthor.url" target="_blank" rel="noopener noreferrer">
+									{{ item.attribution }}
+								</a>
+								<span v-else>{{ item.attribution }}</span>
+							</k-box>
 
-								<div v-if="isBoost(item)" class="k-item-content k-mastodon-boost-content">
-									<k-box class="k-item-content" data-theme="gray">
-										<div v-html="item.rebloggedContent" />
-									</k-box>
-								</div>
-							</div>
-
-							<div v-if="originalStatus(item)" class="k-item-content">
-								<div class="k-item-title" v-html="originalStatus(item).content" />
+							<div class="k-item-content">
+								<div class="k-item-title" v-html="item.content" />
 								<div class="k-mastodon-meta k-item-info">
-									{{ formatDate(originalStatus(item).created_at || item.date) }}
+									<a v-if="item.permalink" :href="item.permalink" target="_blank" rel="noopener noreferrer">
+										{{ item.createdAt ? formatDate(item.createdAt) : "View post" }}
+									</a>
+									<span v-else-if="item.createdAt">{{ formatDate(item.createdAt) }}</span>
 									<span v-if="item.applicationName">• {{ item.applicationName }}</span>
 								</div>
 							</div>
@@ -106,9 +107,16 @@
 
 			<k-line-field />
 
-			<k-section class="k-mastodon-stats" v-if="account.created_at">
-				<k-stats :reports="[{ label: 'Account Created', value: account.created_at, icon: 'clock' }, { label: 'Account ID', value: account.id, icon: 'user' }, { label: 'Visibility', value: account.locked, icon: 'shield' }, { label: 'Indexing', value: account.indexable, icon: 'search' }]" size="small" class="k-mastodon-info-reports" />
+			<k-section class="k-mastodon-stats" v-if="account?.createdAt">
+				<k-stats :reports="[{ label: 'Account Created', value: formatDate(account.createdAt), icon: 'clock' }, { label: 'Account ID', value: account.id, icon: 'user' }, { label: 'Visibility', value: account.locked, icon: 'shield' }, { label: 'Indexing', value: account.indexable, icon: 'search' }]" size="small" class="k-mastodon-info-reports" />
 			</k-section>
+
+			<k-text v-if="status.updated" class="k-mastodon-status">
+				{{ items.length }} {{ items.length === 1 ? "post" : "posts" }} · Last fetched {{ localTime(status.updated) }}
+				<template v-if="cleared"> · Cache cleared</template>
+				<template v-else-if="!cacheEnabled"> · Cache disabled</template>
+				<template v-else-if="!status.stale"> · Cache expires {{ localTime(status.expires) }}</template>
+			</k-text>
 
   	</k-panel-inside>
 	</div>
@@ -119,33 +127,36 @@ import { clearMastodonCache, refreshFeed } from "../helpers.js";
 export default {
 	name: 'MastodonFeed',
 	props: {
-		status: String,
-		account: {
-			type: Object,
-			default: () => ({})
-	  },
-		items: {
-			type: Array,
-			default: () => []
-	  },
+		status: { type: Object, default: () => ({}) },
+		cacheEnabled: Boolean,
+		account: Object,
+		items: { type: Array, default: () => [] },
 		error: String
 	},
 
-	mounted() {
-		console.log("[Mastodon] Component mounted");
-		console.log("[Mastodon] Status:", this.status);
-		console.log("[Mastodon] Account:", this.account);
-		console.log("[Mastodon] Items:", this.items);
-		console.log("[Mastodon] Error:", this.error);
+	computed: {
+		isAdmin() {
+			return this.$panel.user.role === "admin";
+		}
+	},
+
+	watch: {
+		status() {
+			this.cleared = false;
+		}
 	},
 
 	data() {
-		return {
-			loading: false
-		};
+		return { loading: false, cleared: false };
 	},
 
 	methods: {
+		localTime(seconds) {
+			return new Date(seconds * 1000).toLocaleString(undefined, {
+				dateStyle: "short", timeStyle: "short"
+			});
+		},
+
 		formatDate(dateString) {
 			const date = new Date(dateString);
 			return date.toLocaleDateString(undefined, {
@@ -155,41 +166,15 @@ export default {
 			});
 		},
 
-		// is this a boosted post?
-	  isBoost(item) {
-			return !!item?.reblog || item?.isBoost === true;
-		},
-
-		// original status for content/media
-		originalStatus(item) {
-			return item;
-		},
-
 		firstMedia(item) {
-			const candidates =
-				item?.media ||
-				item?.media_attachments ||
-				item?.attachments ||
-				[];
-
+			const candidates = item.media;
 			if (!Array.isArray(candidates) || candidates.length === 0) {
 				return null;
 			}
 
-		  // prefer images, otherwise fall back to the first attachment
-			const pick =
-				candidates.find(a => a?.type === 'image') ??
-				candidates[0];
-
-				if (!pick) {
-					return null;
-				}
-
-			// mastodon usually includes a preview_url for images; fall back to url
-			const src =
-				pick.previewUrl ||
-				pick.preview_url ||
-				pick.url;
+			// Prefer images, otherwise fall back to the first attachment.
+			const pick = candidates.find(a => a.type === 'image') ?? candidates[0];
+			const src = pick.previewUrl || pick.url;
 			if (!src) {
 				return null;
 			}
@@ -206,10 +191,7 @@ export default {
 				return;
 			}
 
-			const url = this.account.url.startsWith('http')
-				? this.account.url
-				: `https://${this.account.url}`;
-			window.open(url, '_blank');
+			window.open(this.account.url, '_blank', 'noopener,noreferrer');
 		},
 
 		async reloadFeed() {
@@ -226,8 +208,7 @@ export default {
 			this.loading = true;
 
 			try {
-				await clearMastodonCache(this.$api, this.$panel);
-				await this.reloadFeed();
+				this.cleared = await clearMastodonCache(this.$api, this.$panel);
 			} finally {
 				this.loading = false;
 			}
@@ -237,8 +218,9 @@ export default {
 			this.loading = true;
 
 			try {
-				await refreshFeed(this.$api, this.$panel);
-				await this.reloadFeed();
+				if (!this.cacheEnabled || await refreshFeed(this.$api, this.$panel)) {
+					await this.reloadFeed();
+				}
 			} finally {
 				this.loading = false;
 			}
@@ -249,6 +231,12 @@ export default {
 </script>
 
 <style>
+.k-mastodon-status {
+	margin-block: var(--spacing-3);
+	font-size: var(--text-sm);
+	color: var(--color-text-dimmed);
+}
+
 .k-mastodon-profile {
 	align-items: start;
 }
@@ -319,14 +307,13 @@ export default {
 	padding: var(--spacing-3) var(--spacing-2);
 }
 
-.k-mastodon-boost-content {
-	font-size: var(--text-xs);
+.k-mastodon-meta a {
+	text-decoration: underline;
+	text-underline-offset: 2px;
 }
 
-.k-mastodon-boost-content .k-item-content div {
-	hyphens: manual;
-	inline-size: 100%;
-	overflow-wrap: break-word;
+.k-mastodon-toot .k-item-title {
+	overflow-wrap: anywhere;
 }
 
 .k-mastodon-toot .k-item-content p {
